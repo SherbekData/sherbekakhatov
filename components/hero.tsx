@@ -55,25 +55,26 @@ export function Hero() {
       id="home"
       className="relative min-h-screen overflow-hidden bg-[#10261d] pt-24 lg:pt-28"
     >
-      <div className="absolute inset-0">
+      <div className="relative aspect-[4/3] w-full overflow-hidden sm:aspect-[16/10] lg:absolute lg:inset-0 lg:aspect-auto">
         <motion.div
           className="absolute inset-0"
           style={shouldReduceMotion ? undefined : { scale: imageScale, y: imageY }}
         >
           <Image
             aria-hidden="true"
-            src="/miraki-hero.jpg"
+            src="/miraki-hero-winter.jpg"
             alt=""
             fill
             priority
             fetchPriority="high"
             sizes="100vw"
-            className="absolute inset-0 h-full w-full object-cover object-[45%_62%] sm:object-[52%_60%] lg:object-[62%_58%]"
+            className="absolute inset-0 h-full w-full object-cover object-center lg:object-[58%_58%]"
           />
         </motion.div>
-        <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(3,35,22,0.92)_0%,rgba(3,35,22,0.72)_35%,rgba(3,35,22,0.28)_60%,rgba(3,35,22,0.05)_100%)]" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#062318]/82 via-[#10261d]/8 to-transparent" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_78%_46%,transparent_0,transparent_46%,rgba(6,35,24,0.12)_86%)]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-[#10261d]/65 lg:hidden" />
+        <div className="absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(3,35,22,0.92)_0%,rgba(3,35,22,0.72)_35%,rgba(3,35,22,0.28)_60%,rgba(3,35,22,0.05)_100%)] lg:block" />
+        <div className="absolute inset-0 hidden bg-gradient-to-t from-[#062318]/82 via-[#10261d]/8 to-transparent lg:block" />
+        <div className="absolute inset-0 hidden bg-[radial-gradient(circle_at_78%_46%,transparent_0,transparent_46%,rgba(6,35,24,0.12)_86%)] lg:block" />
         <motion.div
           aria-hidden="true"
           className="absolute left-[12%] top-[18%] hidden h-72 w-72 rounded-full bg-[#d4af37]/10 blur-3xl lg:block"
@@ -82,7 +83,7 @@ export function Hero() {
       </div>
 
       <motion.div
-        className="relative z-10 mx-auto flex min-h-[calc(100svh-6rem)] w-full max-w-[1500px] flex-col justify-center px-5 pb-40 pt-10 sm:px-8 lg:pb-44"
+        className="relative z-10 mx-auto flex w-full max-w-[1500px] flex-col justify-center px-5 pb-32 pt-8 sm:px-8 lg:min-h-[calc(100svh-7rem)] lg:pb-44 lg:pt-10"
         style={shouldReduceMotion ? undefined : { y: contentY, opacity: contentOpacity }}
       >
         <div className="max-w-[620px] text-left">
