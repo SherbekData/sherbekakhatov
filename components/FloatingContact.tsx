@@ -30,7 +30,8 @@ export default function FloatingContact() {
   const [isOpen, setIsOpen] = useState(false)
 
   return (
-    <div className="fixed bottom-24 right-5 z-50 flex flex-col items-end gap-3 md:bottom-6">
+    // Yopiq ro'yxat ham joy egallaydi: ostidagi tugmalar bosilishi uchun quti o'zi bosishni ushlamaydi
+    <div className="pointer-events-none fixed bottom-24 right-5 z-50 flex flex-col items-end gap-3 md:bottom-6">
       <div
         className={`flex flex-col items-end gap-2 transition-all duration-300 ${
           isOpen
@@ -65,7 +66,7 @@ export default function FloatingContact() {
         onClick={() => setIsOpen((open) => !open)}
         aria-expanded={isOpen}
         aria-label={isOpen ? "Aloqa kanallarini yopish" : "Aloqa kanallarini ochish"}
-        className="premium-soft-transition premium-hover-lift premium-gold-glow premium-focus-ring group flex h-16 items-center gap-3 rounded-full border border-[#d4af37]/45 bg-[#10261d]/94 px-4 pr-5 text-[#f5f0e8] shadow-2xl shadow-black/25 backdrop-blur-xl transition-all duration-300 hover:border-[#d4af37]/80 hover:bg-[#173827]"
+        className="pointer-events-auto premium-soft-transition premium-hover-lift premium-gold-glow premium-focus-ring group flex h-16 items-center gap-3 rounded-full border border-[#d4af37]/45 bg-[#10261d]/94 px-4 pr-5 text-[#f5f0e8] shadow-2xl shadow-black/25 backdrop-blur-xl transition-all duration-300 hover:border-[#d4af37]/80 hover:bg-[#173827]"
       >
         <span className="premium-icon-tilt flex h-10 w-10 items-center justify-center rounded-full bg-[#d4af37] text-[#10261d] shadow-lg shadow-[#d4af37]/20">
           {isOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Headphones className="h-5 w-5" aria-hidden="true" />}

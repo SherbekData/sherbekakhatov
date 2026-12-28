@@ -1,5 +1,5 @@
 import { Header } from '@/components/header';
-import { Hero } from '@/components/hero';
+import { Tour } from '@/components/tour/tour';
 import { Rooms } from '@/components/rooms';
 import { Restaurant } from '@/components/restaurant';
 import { Garden } from '@/components/garden';
@@ -17,7 +17,7 @@ export default function Home() {
     <main className="min-h-screen">
       <PremiumScrollEffects />
       <Header />
-      <Hero />
+      <Tour />
       <Rooms />
       <Restaurant />
       <Garden />

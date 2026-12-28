@@ -45,6 +45,7 @@ export function Header() {
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isLangOpen, setIsLangOpen] = useState(false);
+  const [isSkyLight, setIsSkyLight] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
   const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0, opacity: 0 });
   const navRef = useRef<HTMLElement | null>(null);
@@ -56,6 +57,13 @@ export function Header() {
     handleScroll();
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  // Birinchi ekrandagi osmon yorug' bo'lsa (yozgi manzara, components/tour), menyu yozuvi to'q rangga o'tadi
+  useEffect(() => {
+    const handleSky = (event: Event) => setIsSkyLight((event as CustomEvent<boolean>).detail);
+    window.addEventListener('miraki:sky', handleSky);
+    return () => window.removeEventListener('miraki:sky', handleSky);
   }, []);
 
   useEffect(() => {
@@ -135,6 +143,14 @@ export function Header() {
     return activeSection === section;
   };
 
+  const isSolid = isScrolled || isMobileMenuOpen;
+  const isDarkText = isSkyLight && !isSolid;
+
+  const mobileButtonClass = cn(
+    'premium-soft-transition premium-focus-ring w-10 h-10 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center text-[#f5f0e8] active:scale-95',
+    isDarkText && 'bg-[#13231b]/10 border-[#13231b]/30 text-[#13231b]'
+  );
+
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
 
   const openBooking = () => {
@@ -147,27 +163,47 @@ export function Header() {
       <header
         className={cn(
           'fixed top-0 left-0 right-0 z-50 transition-all duration-300',
-          isScrolled || isMobileMenuOpen
-            ? 'bg-[#10261d]/94 backdrop-blur-xl shadow-lg shadow-black/10'
-            : 'bg-gradient-to-b from-[#10261d]/60 to-transparent'
+          isSolid && 'bg-[#10261d]/94 backdrop-blur-xl shadow-lg shadow-black/10'
         )}
       >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-0 bg-gradient-to-b from-[#10261d]/60 to-transparent transition-opacity duration-500',
+            (isSolid || isDarkText) && 'opacity-0'
+          )}
+        />
         <div
           className={cn(
-            'mx-auto flex w-full max-w-[1500px] items-center justify-between px-5 sm:px-8 transition-all duration-300',
-            isScrolled || isMobileMenuOpen ? 'h-16' : 'h-24'
+            'relative mx-auto flex w-full max-w-[1500px] items-center justify-between px-5 sm:px-8 transition-all duration-300',
+            isSolid ? 'h-16' : 'h-24'
           )}
         >
           <Link href="/#home" onClick={closeMobileMenu} className="relative z-50 flex items-center gap-4">
-            <span className="relative hidden h-12 w-12 rotate-45 border-2 border-[#d4af37] sm:block">
-              <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-[#d4af37]" />
-              <span className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-[#d4af37]" />
+            <span
+              className={cn(
+                'relative hidden h-12 w-12 rotate-45 border-2 border-current transition-colors duration-500 sm:block',
+                isDarkText ? 'text-[#13231b]' : 'text-[#d4af37]'
+              )}
+            >
+              <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-current" />
+              <span className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-current" />
             </span>
             <span className="leading-none">
-              <span className="block text-xl sm:text-2xl font-medium uppercase tracking-[0.08em] text-[#f5f0e8]">
+              <span
+                className={cn(
+                  'block text-xl sm:text-2xl font-medium uppercase tracking-[0.08em] transition-colors duration-500',
+                  isDarkText ? 'text-[#13231b]' : 'text-[#f5f0e8]'
+                )}
+              >
                 Miraki
               </span>
-              <span className="block text-lg sm:text-xl font-medium uppercase tracking-[0.1em] text-[#d4af37]">
+              <span
+                className={cn(
+                  'block text-lg sm:text-xl font-medium uppercase tracking-[0.1em] transition-colors duration-500',
+                  isDarkText ? 'text-[#13231b]' : 'text-[#d4af37]'
+                )}
+              >
                 Gardens
               </span>
             </span>
@@ -191,7 +227,8 @@ export function Header() {
                 }}
                 className={cn(
                   'premium-soft-transition premium-focus-ring relative py-3 text-sm tracking-[0.08em] uppercase font-[family-name:var(--font-montserrat)] font-medium text-[#f5f0e8]/88 hover:text-[#d4af37]',
-                  isActive(link.section) && 'text-[#d4af37]'
+                  isActive(link.section) && 'text-[#d4af37]',
+                  isDarkText && 'text-[#13231b] hover:text-[#13231b]/70'
                 )}
               >
                 {link.label}
@@ -203,7 +240,10 @@ export function Header() {
             <div className="relative">
               <button
                 onClick={() => setIsLangOpen(!isLangOpen)}
-                className="premium-soft-transition premium-hover-lift premium-focus-ring flex min-w-20 items-center justify-center gap-2 rounded-lg border border-white/25 px-4 py-3 text-sm tracking-wider uppercase font-[family-name:var(--font-montserrat)] font-medium text-[#f5f0e8]/90 hover:border-[#d4af37]/45 hover:text-[#d4af37]"
+                className={cn(
+                  'premium-soft-transition premium-hover-lift premium-focus-ring flex min-w-20 items-center justify-center gap-2 rounded-lg border border-white/25 px-4 py-3 text-sm tracking-wider uppercase font-[family-name:var(--font-montserrat)] font-medium text-[#f5f0e8]/90 hover:border-[#d4af37]/45 hover:text-[#d4af37]',
+                  isDarkText && 'border-[#13231b]/40 text-[#13231b] hover:border-[#13231b]/70 hover:text-[#13231b]'
+                )}
                 aria-label={labels.changeLanguage}
               >
                 {languages.find((l) => l.code === language)?.label}
@@ -250,7 +290,7 @@ export function Header() {
           <div className="lg:hidden flex items-center gap-2 relative z-50">
             <a
               href={phoneHref}
-              className="premium-soft-transition premium-focus-ring w-10 h-10 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center text-[#f5f0e8] active:scale-95"
+              className={mobileButtonClass}
               aria-label={labels.callHotel}
             >
               <Phone className="w-5 h-5" />
@@ -258,7 +298,7 @@ export function Header() {
 
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="premium-soft-transition premium-focus-ring w-10 h-10 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center text-[#f5f0e8] active:scale-95"
+              className={mobileButtonClass}
               aria-label={labels.openMenu}
               aria-expanded={isMobileMenuOpen}
             >
