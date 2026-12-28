@@ -114,6 +114,7 @@
   inset: 0 0 auto;
   height: 320px;
   pointer-events: none;
+  transition: opacity 0.4s;
 }
 
 .hazeSummer {
@@ -130,7 +131,7 @@
 .hazeWinter {
   opacity: var(--dusk, 0);
   background:
-    radial-gradient(ellipse 44% 62% at 8% 52%, rgb(38 58 116 / 0.6), rgb(38 58 116 / 0)),
+    radial-gradient(ellipse 44% 48% at 8% 52%, rgb(38 58 116 / 0.6), rgb(38 58 116 / 0)),
     linear-gradient(to bottom, rgb(38 58 116 / 0.7), rgb(38 58 116 / 0.52) 48%, rgb(38 58 116 / 0));
 }
 
@@ -161,6 +162,10 @@
 
 .tour[data-view='place'] .shade {
   opacity: 1;
+}
+
+.tour[data-view='place'] .haze {
+  opacity: 0;
 }
 
 /* ---------- Nuqtalar, chiziqlar, nomlar ---------- */
