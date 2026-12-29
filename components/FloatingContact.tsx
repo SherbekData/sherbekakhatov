@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Headphones, Instagram, MessageCircle, Send, X } from 'lucide-react'
 
 const WHATSAPP_NUMBER = '998873378888'
@@ -28,10 +28,22 @@ const contactChannels = [
 
 export default function FloatingContact() {
   const [isOpen, setIsOpen] = useState(false)
+  const [isPanelOpen, setIsPanelOpen] = useState(false)
+
+  // Telefonda birinchi ekrandagi joy varag'i ochiq turganda (components/tour) tugma uning ustini yopmaydi
+  useEffect(() => {
+    const handlePanel = (event: Event) => setIsPanelOpen((event as CustomEvent<boolean>).detail)
+    window.addEventListener('miraki:panel', handlePanel)
+    return () => window.removeEventListener('miraki:panel', handlePanel)
+  }, [])
 
   return (
     // Yopiq ro'yxat ham joy egallaydi: ostidagi tugmalar bosilishi uchun quti o'zi bosishni ushlamaydi
-    <div className="pointer-events-none fixed bottom-24 right-5 z-50 flex flex-col items-end gap-3 md:bottom-6">
+    <div
+      className={`pointer-events-none fixed bottom-24 right-5 z-50 flex flex-col items-end gap-3 md:bottom-6 ${
+        isPanelOpen ? 'max-[899px]:invisible' : ''
+      }`}
+    >
       <div
         className={`flex flex-col items-end gap-2 transition-all duration-300 ${
           isOpen

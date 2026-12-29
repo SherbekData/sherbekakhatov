@@ -20,6 +20,16 @@ const nextConfig = {
   async headers() {
     return [
       {
+        // 3D manzara fayllari: papka nomida versiyasi bor (v3), shuning uchun uzoq saqlanadi
+        source: '/tour/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
+      {
         source: '/:all*(svg|jpg|jpeg|png|webp|avif|ico|woff|woff2)',
         headers: [
           {

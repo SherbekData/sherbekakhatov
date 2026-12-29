@@ -12,12 +12,17 @@ import { Footer } from '@/components/footer';
 import { PremiumScrollEffects } from '@/components/PremiumScrollEffects';
 import BeSearchForm from '@/components/beForms/beSearchForm';
 
+// Birinchi ekran dekabr–fevralda qishki manzara bilan ochiladi. Sahifa kuniga bir marta
+// qayta yig'iladi, shuning uchun fasl o'zi almashadi
+export const revalidate = 86400;
+const isWinterSeason = () => [11, 0, 1].includes(new Date().getMonth());
+
 export default function Home() {
   return (
     <main className="min-h-screen">
       <PremiumScrollEffects />
       <Header />
-      <Tour />
+      <Tour isWinterSeason={isWinterSeason()} />
       <Rooms />
       <Restaurant />
       <Garden />

@@ -1,219 +1,292 @@
 'use client';
 
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Snowflake, Sun } from 'lucide-react';
 import { useLanguage } from '@/lib/language-context';
-import { cn } from '@/lib/utils';
 import {
-  anchorIds,
-  anchorPlace,
-  anchors,
   isPlace,
-  isRoom,
-  menuAnchor,
-  roomIds,
-  shots,
+  placeIds,
+  places,
+  SUMMER_VIEW,
   tourCopy,
-  type AnchorId,
+  viewpoints,
+  WINTER_VIEW,
   type PlaceId,
 } from './content';
-import { createEngine, smoothstep, type Engine, type Point, type Project, type View } from './engine';
-import { SeasonSlider, type SeasonSliderHandle } from './season-slider';
+import type { Controls, Layout } from './controls';
+import { PhotoViewer, type PhotoViewerHandle } from './photo-viewer';
+import { PlacePanel } from './place-panel';
+import type { Scene } from './scene';
 import styles from './tour.module.css';
 
 const HASH = '#tour-';
-const INK = [19, 35, 27];
-const CREAM = [245, 240, 232];
-// LoadingScreen shuncha vaqt ekranni yopib turadi: kirish harakati undan keyin boshlanadi
-const LOADING_SCREEN_MS = 2100;
-
-const byAnchor = <T,>(value: (id: AnchorId) => T) =>
-  Object.fromEntries(anchorIds.map((id) => [id, value(id)])) as Record<AnchorId, T>;
+const HEADER_HEIGHT = 96;
 
 const placeFromHash = () => {
   const id = window.location.hash.startsWith(HASH) ? window.location.hash.slice(HASH.length) : '';
   return isPlace(id) ? id : null;
 };
 
-// Dekabr–fevralda qishki, qolgan oylarda yozgi manzara bilan ochiladi
-const currentSeason = () => ([11, 0, 1].includes(new Date().getMonth()) ? 1 : 0);
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const openBooking = () => window.dispatchEvent(new Event('miraki:open-booking'));
+type Box = { left: number; top: number; right: number; bottom: number };
+const isTouching = (a: Box, b: Box) =>
+  a.left < b.right + 5 && a.right > b.left - 5 && a.top < b.bottom + 3 && a.bottom > b.top - 3;
 
-export function Tour() {
-  const { language, t } = useLanguage();
+/**
+ * Birinchi ekran: mehmonxonaning 3D ko'rinishi. Avval surat va tugmalar chiqadi, 3D orqada
+ * tayyorlanib, xuddi shu ko'rinishdan davom etadi. 3D ishlamasa, joylar suratlarda ochilaveradi.
+ */
+export function Tour({ isWinterSeason }: { isWinterSeason: boolean }) {
+  const { language } = useLanguage();
   const copy = tourCopy[language];
 
   const sectionRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const posterRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const introRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const placeRef = useRef<HTMLDivElement>(null);
-  const navRef = useRef<HTMLElement>(null);
-  const sliderRef = useRef<SeasonSliderHandle>(null);
-  const gradientRef = useRef<SVGLinearGradientElement>(null);
-  const labels = useRef(byAnchor<HTMLAnchorElement | null>(() => null));
-  const dots = useRef(byAnchor<HTMLAnchorElement | null>(() => null));
-  const lines = useRef(byAnchor<SVGGElement | null>(() => null));
-  const engineRef = useRef<Engine | null>(null);
-  const seasonRef = useRef(0);
-  const hasChosenSeason = useRef(false);
+  const dotsRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLParagraphElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const viewerRef = useRef<PhotoViewerHandle>(null);
+  const tagRefs = useRef<Partial<Record<PlaceId, HTMLAnchorElement | null>>>({});
+  const chipRefs = useRef<Partial<Record<PlaceId, HTMLAnchorElement | null>>>({});
+  const controlsRef = useRef<Controls | null>(null);
+  const measureRef = useRef<() => Layout>(null);
 
-  const [mode, setMode] = useState<'plain' | 'scene'>('plain');
-  const [view, setView] = useState<View>({ selected: null, place: null, index: 0, moving: false });
-  const [shown, setShown] = useState<{ place: PlaceId; index: number } | null>(null);
-  const [hovered, setHovered] = useState<AnchorId | null>(null);
-  const [needsWinterPoster, setNeedsWinterPoster] = useState(false);
-  const [isSummerSky, setIsSummerSky] = useState(true);
+  // loading: poster turibdi, ready: 3D tayyor, scene: 3D ko'rinib turibdi, plain: 3D ishlamadi
+  const [mode, setMode] = useState<'loading' | 'ready' | 'scene' | 'plain'>('loading');
+  const [place, setPlace] = useState<PlaceId | null>(null);
+  const [lastPlace, setLastPlace] = useState<PlaceId | null>(null);
+  const [isTouched, setIsTouched] = useState(false);
+  const [{ viewpoint, isWinter }, setScene] = useState({
+    viewpoint: isWinterSeason ? WINTER_VIEW : SUMMER_VIEW,
+    isWinter: isWinterSeason,
+  });
+  const placeRef = useRef(place);
 
   useEffect(() => {
-    const section = sectionRef.current;
-    const stage = stageRef.current;
-    const canvas = canvasRef.current;
-    const intro = introRef.current;
-    const title = titleRef.current;
-    const place = placeRef.current;
-    const nav = navRef.current;
-    if (!section || !stage || !canvas || !intro || !title || !place || !nav) return;
+    const section = sectionRef.current!;
+    const stage = stageRef.current!;
+    const canvas = canvasRef.current!;
 
-    const mountedAt = performance.now();
-    const target = currentSeason();
-    const lineStarts = byAnchor<Point>(() => [0, 0]);
-    let started = false;
+    let scene: Scene | null = null;
+    let controls: Controls | null = null;
+    let attempt = new AbortController();
+    let isVisible = false;
+    let onceVisible = () => {};
+    let layout: Layout;
+    let areas: { intro: Box; bottom: number; labels: Map<PlaceId, number> };
 
-    const showSeason = (season: number) => {
-      seasonRef.current = season;
-      const dusk = smoothstep(0.12, 0.42, season);
-      const text = INK.map((channel, i) => Math.round(channel + (CREAM[i] - channel) * dusk));
-      section.style.setProperty('--winter', season.toFixed(3));
-      section.style.setProperty('--dusk', dusk.toFixed(3));
-      section.style.setProperty('--sky-text', `rgb(${text.join(' ')})`);
-      sliderRef.current?.show(season);
-      setIsSummerSky(dusk < 0.5);
-    };
-
-    // Nuqtalar va nomlardan tushgan chiziqlar kamera bilan birga yuradi
-    const drawLines = (project: Project) => {
-      for (const id of anchorIds) {
-        const [x, y] = project(...anchors[id]);
-        const [startX, startY] = lineStarts[id];
-        const length = Math.hypot(x - startX, y - startY) || 1;
-        const dot = dots.current[id];
-        if (dot) dot.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-        for (const line of lines.current[id]?.children ?? []) {
-          line.setAttribute('x1', startX.toFixed(1));
-          line.setAttribute('y1', startY.toFixed(1));
-          line.setAttribute('x2', (x - ((x - startX) / length) * 10).toFixed(1));
-          line.setAttribute('y2', (y - ((y - startY) / length) * 10).toFixed(1));
-        }
-      }
-    };
-
-    const engine = createEngine(stage, canvas, {
-      onProject: drawLines,
-      onSeason: showSeason,
-      onView: (next) => {
-        setView(next);
-        if (next.place) setShown({ place: next.place, index: next.index });
-      },
-      onMode: (next) => {
-        setMode(next);
-        if (next === 'plain') setNeedsWinterPoster(true);
-        if (started || hasChosenSeason.current) return;
-        started = true;
-        const isQuiet = next === 'plain' || engine.calm || placeFromHash() !== null || window.scrollY > 0;
-        if (isQuiet) engine.setSeason(target);
-        else engine.playIntro(target, Math.max(300, LOADING_SCREEN_MS - (performance.now() - mountedAt)));
-      },
-    });
-    engineRef.current = engine;
-
-    const measure = () => {
+    const measure = (): Layout => {
       const box = section.getBoundingClientRect();
-      const stacked = getComputedStyle(section).getPropertyValue('--stacked').trim() === '1';
-      const { poster, points, ridge } = engine.resize({
+      const panel = panelRef.current!;
+      const isLeft = getComputedStyle(section).getPropertyValue('--panel').trim() === 'left';
+      layout = {
         width: section.clientWidth,
         height: section.clientHeight,
-        stacked,
-        introHeight: intro.offsetHeight,
-        placeHeight: place.offsetHeight,
-      });
-      stage.style.setProperty('--poster', `translate(${poster.x}px, ${poster.y}px) scale(${poster.scale * 2})`);
-      stage.style.setProperty('--panel', `${intro.offsetHeight}px`);
+        top: HEADER_HEIGHT,
+        controls: box.bottom - dotsRef.current!.getBoundingClientRect().top,
+        panel: isLeft
+          ? { side: 'left', edge: panel.offsetLeft + panel.offsetWidth }
+          : { side: 'bottom', edge: panel.offsetTop },
+      };
+      // Belgilar sarlavha va pastki tugmalar ustiga chiqmasin
+      const intro = introRef.current!.getBoundingClientRect();
+      const hint = hintRef.current!;
+      const upper = hint.dataset.gone === undefined ? hint : dotsRef.current!;
+      areas = {
+        intro: {
+          left: intro.left - box.left,
+          top: 0,
+          right: intro.right - box.left,
+          bottom: intro.bottom - box.top,
+        },
+        bottom: upper.getBoundingClientRect().top - box.top,
+        labels: new Map(placeIds.map((id) => [id, tagRefs.current[id]?.offsetWidth ?? 0])),
+      };
+      return layout;
+    };
+    measureRef.current = measure;
 
-      if (!stacked) {
-        // Har bir nom o'z nuqtasi ustida turadi, tor joyda bir-birini suradi
-        const half = anchorIds.map((id) => (labels.current[id]?.offsetWidth ?? 0) / 2 + 10);
-        const titleText = document.createRange();
-        titleText.selectNodeContents(title);
-        const isTitleBeside = title.offsetTop < box.height / 2;
-        const left = isTitleBeside ? titleText.getBoundingClientRect().right - box.left + 20 : 20;
-        const right = box.width - 20;
-        const x = anchorIds.map((id) => points[id][0]);
-        for (let i = 0; i < x.length; i++) {
-          x[i] = Math.max(x[i], i ? x[i - 1] + half[i - 1] + half[i] : left + half[i]);
-        }
-        for (let i = x.length - 1; i >= 0; i--) {
-          x[i] = Math.min(x[i], i < x.length - 1 ? x[i + 1] - half[i + 1] - half[i] : right - half[i]);
-        }
-        anchorIds.forEach((id, i) => labels.current[id]?.style.setProperty('left', `${x[i]}px`));
-        anchorIds.forEach((id, i) => (lineStarts[id][0] = x[i]));
+    const placeTags = () => {
+      if (!scene || placeRef.current) return;
+      const eye = scene.eye();
+      const taken: Box[] = [areas.intro];
+      for (const id of placeIds) {
+        const tag = tagRefs.current[id];
+        if (!tag) continue;
+        const { at, facing } = places[id];
+        const { x, y, depth } = scene.project(at);
+        const [dx, dy] = [eye[0] - at[0], eye[1] - at[1]];
+        const away = Math.hypot(dx, dy);
+        const isTurnedAway =
+          facing && (dx * facing[0] + dy * facing[1]) / away < facing[2] && (eye[2] - at[2]) / away < 0.75;
+        const dot = { left: x - 12, top: y - 12, right: x + 12, bottom: y + 12 };
+        const isHidden =
+          depth <= 0 ||
+          x < 14 ||
+          x > layout.width - 14 ||
+          y < HEADER_HEIGHT + 8 ||
+          y > areas.bottom - 14 ||
+          isTurnedAway ||
+          isTouching(dot, areas.intro);
+        tag.toggleAttribute('data-hidden', isHidden);
+        if (isHidden) continue;
+
+        // Nom nuqtaning o'ng yoki chap tomoniga, qayerga sig'sa o'sha yerga qo'yiladi
+        const label = areas.labels.get(id)!;
+        const onRight = { left: x - 12, top: y - 17, right: x + label - 16, bottom: y + 17 };
+        const onLeft = { left: x - label + 16, top: y - 17, right: x + 12, bottom: y + 17 };
+        const fits = (area: Box) =>
+          area.left > 4 && area.right < layout.width - 4 && !taken.some((other) => isTouching(area, other));
+        const wasLeft = tag.dataset.side === 'left';
+        const side = wasLeft && fits(onLeft) ? 'left' : fits(onRight) ? 'right' : fits(onLeft) ? 'left' : 'none';
+        tag.dataset.side = side;
+        tag.style.transform = `translate3d(${(side === 'left' ? x - label + 44 : x).toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        taken.push(side === 'left' ? onLeft : side === 'right' ? onRight : dot);
       }
-      for (const id of anchorIds) {
-        const label = labels.current[id];
-        if (!label) continue;
-        if (stacked) lineStarts[id][0] = label.offsetLeft + label.offsetWidth / 2;
-        lineStarts[id][1] = nav.offsetTop + label.offsetTop + label.offsetHeight - 5;
-      }
-      gradientRef.current?.setAttribute('y1', String(lineStarts.restaurant[1]));
-      gradientRef.current?.setAttribute('y2', String(Math.max(lineStarts.restaurant[1] + 20, ridge)));
-      engine.refresh();
     };
 
-    const sizes = new ResizeObserver(measure);
-    [section, intro, place, ...Object.values(labels.current)].forEach((element) => element && sizes.observe(element));
+    const reveal = () => {
+      if (!scene || canvas.dataset.shown !== undefined) return;
+      canvas.dataset.shown = '';
+      scene.drawNow();
+      if (isVisible) scene.start();
+      setMode('scene');
+    };
 
-    const visibility = new IntersectionObserver(([entry]) => engine.setVisible(entry.isIntersecting));
+    const connect = async () => {
+      attempt.abort();
+      attempt = new AbortController();
+      const { signal } = attempt;
+      try {
+        // Og'ir fayllar faqat birinchi ekran ko'rinib turganda va poster chiqib bo'lgach so'raladi.
+        // "/#rooms" kabi havolada brauzer avval o'sha bo'limga tushib oladi
+        const { hash } = window.location;
+        if (hash && hash !== '#home' && !placeFromHash()) await wait(1500);
+        if (!isVisible) await new Promise<void>((resolve) => (onceVisible = resolve));
+        await posterRef.current?.decode().catch(() => {});
+        const [{ createScene }, { createControls }] = await Promise.all([import('./scene'), import('./controls')]);
+        if (signal.aborted) return;
+        const first = viewpoints[isWinterSeason ? WINTER_VIEW : SUMMER_VIEW].station;
+        const created = await createScene(canvas, {
+          first,
+          signal,
+          onProgress: (part) => hintRef.current?.style.setProperty('--progress', part.toFixed(3)),
+          onTick: (seconds) => controls?.tick(seconds),
+          onDraw: placeTags,
+          isHeld: () => controls?.isHeld() ?? false,
+        });
+        await Promise.all([created.loadSurface(first), isWinterSeason && created.loadWinter().catch(() => {})]);
+        if (signal.aborted) {
+          created.destroy();
+          return;
+        }
+        scene = created;
+        controls = createControls(scene, stage, {
+          layout: measure(),
+          place: placeRef.current,
+          isWinter: isWinterSeason,
+          onChange: setScene,
+          onTouch: () => {
+            setIsTouched(true);
+            reveal();
+          },
+        });
+        controlsRef.current = controls;
+        setMode('ready');
+        // To'liq surat kelguncha poster turadi: hira kadr ko'rinmaydi
+        const photo = controls.loadFirst().catch(() => {});
+        if (!isWinterSeason) await photo;
+        if (!signal.aborted) reveal();
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error(error);
+        setMode('plain');
+      }
+    };
+
+    const disconnect = () => {
+      attempt.abort();
+      controls?.destroy();
+      scene?.destroy();
+      scene = controls = controlsRef.current = null;
+      delete canvas.dataset.shown;
+    };
+
+    // Telefon videoxotirani olib qo'ysa: poster qaytadi, xotira bo'shagach 3D qayta yuklanadi
+    const handleLost = (event: Event) => {
+      event.preventDefault();
+      disconnect();
+      setMode('plain');
+    };
+    const handleRestored = () => void connect();
+    canvas.addEventListener('webglcontextlost', handleLost);
+    canvas.addEventListener('webglcontextrestored', handleRestored);
+
+    // Birinchi ekran ko'rinmay qolsa, chizish to'xtaydi
+    const visibility = new IntersectionObserver(
+      ([entry]) => {
+        isVisible = entry.intersectionRatio > 0.05;
+        if (!isVisible) return scene?.pause();
+        onceVisible();
+        if (canvas.dataset.shown !== undefined) scene?.start();
+      },
+      { threshold: [0, 0.06] }
+    );
     visibility.observe(section);
 
-    // Brauzer yoki telefonning "orqaga" tugmasi joyni yopadi
-    const syncWithAddress = () => {
-      const id = placeFromHash();
-      if (id) engine.open(id);
-      else engine.close();
-    };
-    // Logotip va "Bosh sahifa" ham umumiy manzaraga qaytaradi
-    const closeFromMenu = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('a[href="/#home"]')) engine.close();
-    };
-    window.addEventListener('popstate', syncWithAddress);
-    document.addEventListener('click', closeFromMenu);
+    const sizes = new ResizeObserver(() => {
+      const next = measure();
+      controls?.resize(next);
+      if (canvas.dataset.shown !== undefined) scene?.drawNow();
+    });
+    sizes.observe(section);
+    // Til almashsa yoki maslahat ketsa, faqat belgilar uchun joy qayta o'lchanadi
+    const labels = new ResizeObserver(() => {
+      measure();
+      scene?.wake();
+    });
+    [introRef.current!, hintRef.current!, ...Object.values(tagRefs.current)].forEach((item) => item && labels.observe(item));
 
-    const isQuietStart = engine.calm || placeFromHash() !== null;
-    engine.setSeason(isQuietStart ? target : 1 - target);
-    setNeedsWinterPoster(seasonRef.current > 0);
-    measure();
-    syncWithAddress();
-    engine.connect();
-
+    void connect();
     return () => {
-      window.removeEventListener('popstate', syncWithAddress);
-      document.removeEventListener('click', closeFromMenu);
-      sizes.disconnect();
+      canvas.removeEventListener('webglcontextlost', handleLost);
+      canvas.removeEventListener('webglcontextrestored', handleRestored);
       visibility.disconnect();
-      engine.destroy();
-      engineRef.current = null;
+      sizes.disconnect();
+      labels.disconnect();
+      disconnect();
     };
-  }, []);
+  }, [isWinterSeason]);
 
-  // Slayderdagi "Yoz/Qish" izohi tanlangan tilda o'qilsin
+  if (place && place !== lastPlace) setLastPlace(place); // varaq yopilayotganda yozuvi o'chib qolmasin
   useEffect(() => {
-    sliderRef.current?.show(seasonRef.current);
-  }, [language]);
+    placeRef.current = place;
+    const layout = measureRef.current?.();
+    if (layout) controlsRef.current?.show(place, layout);
+  }, [place]);
+  useEffect(() => {
+    measureRef.current?.();
+  }, [isTouched]);
+
+  // Telefonda ochiq varaq ustini "Aloqa" tugmasi yopmasin (FloatingContact.tsx)
+  useEffect(() => {
+    const section = sectionRef.current;
+    const announce = (isOpen: boolean) => window.dispatchEvent(new CustomEvent('miraki:panel', { detail: isOpen }));
+    if (!section || !place) return;
+    const visibility = new IntersectionObserver(([entry]) => announce(entry.intersectionRatio > 0.5), { threshold: 0.5 });
+    visibility.observe(section);
+    return () => {
+      visibility.disconnect();
+      announce(false);
+    };
+  }, [place]);
 
   // Tepa menyu osmonga qarab to'q yoki och yozuvga o'tadi (header.tsx)
-  const isSkyLight = isSummerSky && !view.place;
+  const isSkyLight = !place && !isWinter && viewpoints[viewpoint].isSkyLight;
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('miraki:sky', { detail: isSkyLight }));
     return () => {
@@ -221,233 +294,200 @@ export function Tour() {
     };
   }, [isSkyLight]);
 
-  // Joy ochiqligida tarixda bitta yozuv turadi: "orqaga" doim umumiy manzaraga olib boradi
-  const go = (id: PlaceId | null) => {
+  // Joy ochiqligida tarixda bitta yozuv turadi: "orqaga" doim umumiy ko'rinishga olib boradi
+  const isGoingBack = useRef(false);
+  const nextPlace = useRef<PlaceId | null>(null);
+  const go = useCallback((id: PlaceId | null) => {
+    if (isGoingBack.current) {
+      nextPlace.current = id; // brauzer orqaga qaytib bo'lgach ochiladi
+      return;
+    }
     const isInside = placeFromHash() !== null;
     if (id) {
       if (isInside) window.history.replaceState({ tour: window.history.state?.tour }, '', HASH + id);
       else window.history.pushState({ tour: true }, '', HASH + id);
-      engineRef.current?.open(id);
     } else if (isInside && window.history.state?.tour) {
+      isGoingBack.current = true;
       window.history.back();
-    } else {
-      if (isInside) window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      engineRef.current?.close();
+      return;
+    } else if (isInside) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
     }
-  };
+    setPlace(id);
+  }, []);
 
-  const linkTo = (id: PlaceId | null) => ({
-    href: id ? HASH + id : '#home',
-    onClick: (event: MouseEvent) => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-      event.preventDefault();
-      go(id);
-    },
-  });
+  // Brauzer yoki telefonning "orqaga" tugmasi joyni yopadi, logotip va "Bosh sahifa" ham
+  useEffect(() => {
+    const syncWithAddress = () => {
+      const next = nextPlace.current;
+      isGoingBack.current = false;
+      nextPlace.current = null;
+      if (next) go(next);
+      else setPlace(placeFromHash());
+    };
+    const closeFromMenu = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('a[href="/#home"]')) setPlace(null);
+    };
+    syncWithAddress();
+    window.addEventListener('popstate', syncWithAddress);
+    document.addEventListener('click', closeFromMenu);
+    return () => {
+      window.removeEventListener('popstate', syncWithAddress);
+      document.removeEventListener('click', closeFromMenu);
+    };
+  }, [go]);
 
-  const anchorLink = (id: AnchorId) => ({
-    ...linkTo(anchorPlace(id)),
-    'data-hot': hovered === id || undefined,
-    onPointerEnter: () => {
-      setHovered(id);
-      engineRef.current?.preload(anchorPlace(id));
-    },
-    onPointerLeave: () => setHovered(null),
-  });
+  const linkTo = useCallback(
+    (id: PlaceId | null) => ({
+      href: id ? HASH + id : '#home',
+      onClick: (event: MouseEvent) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        const previous = placeRef.current;
+        go(id);
+        // Klaviaturadan ochilsa yoki yopilsa, tanlov ham birga ko'chadi
+        if (event.detail) return;
+        window.setTimeout(() => {
+          const next = id ? panelRef.current?.querySelector('a') : previous && chipRefs.current[previous];
+          next?.focus({ preventScroll: true });
+        }, 60);
+      },
+    }),
+    [go]
+  );
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       const { target } = event;
       const isHere = target === document.body || sectionRef.current?.contains(target as Node);
-      if (!isHere || target instanceof HTMLInputElement || window.scrollY > window.innerHeight / 2) return;
-      const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-      if (direction && view.place) engineRef.current?.turn(direction);
-      else if (direction) engineRef.current?.nudge(direction);
-      else if (event.key === 'Escape' && view.selected) go(null);
+      if (!isHere || window.scrollY > window.innerHeight / 2 || viewerRef.current?.isOpen()) return;
+      const controls = controlsRef.current;
+      if (event.key === 'Escape' && place) go(null);
+      else if (event.key === 'ArrowRight') controls?.step(1);
+      else if (event.key === 'ArrowLeft') controls?.step(-1);
+      else if (target === canvasRef.current && '+=-'.includes(event.key)) controls?.zoom(event.key === '-' ? 1.25 : 0.8);
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [view]);
+  }, [place, go]);
 
-  const active = view.selected && menuAnchor(view.selected);
-  const placeName = shown && (isRoom(shown.place) ? copy.rooms[shown.place] : copy.menu[shown.place]);
-  const placeText =
-    shown &&
-    (shown.place === 'standard' || shown.place === 'suite'
-      ? t.rooms.types[shown.place].description
-      : copy.text[shown.place]);
+  const poster = `/tour/v3/poster-${isWinterSeason ? 'winter' : 'summer'}`;
 
   return (
     <section
       ref={sectionRef}
       id="home"
       className={styles.tour}
-      data-view={view.place ? 'place' : 'overview'}
+      data-view={place ? 'place' : 'overview'}
       data-mode={mode}
-      data-moving={view.moving || undefined}
+      data-sky={isSkyLight ? 'light' : 'dark'}
     >
       <div ref={stageRef} className={styles.stage}>
-        <img
-          className={styles.poster}
-          src="/tour/v1/poster-summer.webp"
-          width={1080}
-          height={700}
-          alt=""
-          fetchPriority="high"
-          draggable={false}
-        />
-        {needsWinterPoster && (
-          <img
-            className={cn(styles.poster, styles.posterWinter)}
-            src="/tour/v1/poster-winter.webp"
-            width={1080}
-            height={700}
-            alt=""
-            draggable={false}
-          />
-        )}
+        <picture>
+          <source media="(max-aspect-ratio: 4/5)" srcSet={`${poster}-tall.webp 780w, ${poster}-tall-3x.webp 1170w`} sizes="100vw" />
+          <img ref={posterRef} className={styles.poster} src={`${poster}.webp`} alt="" fetchPriority="high" draggable={false} />
+        </picture>
         <canvas
           ref={canvasRef}
           className={styles.canvas}
-          role="img"
-          aria-label={(view.place && placeName) || copy.scene}
+          tabIndex={0}
+          role="application"
+          aria-label={copy.scene}
+          data-cursor="EXPLORE"
         />
-        {mode === 'plain' && view.place && (
-          <img
-            className={styles.photo}
-            src={`/tour/v1/${shots[view.place][view.index].file}.webp`}
-            alt={placeName ?? ''}
-            draggable={false}
-          />
-        )}
-        <div className={cn(styles.haze, styles.hazeSummer)} />
-        <div className={cn(styles.haze, styles.hazeWinter)} />
-        <div className={styles.floor} />
-        <div className={styles.shade} />
-
-        <svg className={styles.lines} aria-hidden="true">
-          <defs>
-            <linearGradient ref={gradientRef} id="tour-line" gradientUnits="userSpaceOnUse" x1="0" x2="0">
-              <stop offset="0" stopColor="var(--sky)" />
-              <stop offset="0.62" stopColor="var(--sky)" />
-              <stop offset="1" stopColor="#f5f0e8" />
-            </linearGradient>
-          </defs>
-          {anchorIds.map((id) => (
-            <g
+        <div className={styles.haze} />
+        <div className={styles.tags} aria-hidden="true">
+          {placeIds.map((id) => (
+            <a
               key={id}
               ref={(element) => {
-                lines.current[id] = element;
+                tagRefs.current[id] = element;
               }}
+              className={styles.tag}
+              data-hidden=""
+              data-cursor="EXPLORE"
+              tabIndex={-1}
+              draggable={false}
+              {...linkTo(id)}
             >
-              <line stroke="#0c1c14" strokeOpacity="0.14" strokeWidth="3" />
-              <line stroke="url(#tour-line)" strokeOpacity="0.95" strokeWidth="1.2" />
-            </g>
+              <i />
+              <span>{copy.places[id].name}</span>
+            </a>
           ))}
-        </svg>
-        {anchorIds.map((id) => (
-          <a
-            key={id}
-            ref={(element) => {
-              dots.current[id] = element;
-            }}
-            className={styles.dot}
-            data-cursor="EXPLORE"
-            aria-hidden="true"
-            tabIndex={-1}
-            {...anchorLink(id)}
-          />
-        ))}
-      </div>
-
-      <nav ref={navRef} className={styles.labels} aria-label={copy.placesLabel}>
-        {anchorIds.map((id) => (
-          <a
-            key={id}
-            ref={(element) => {
-              labels.current[id] = element;
-            }}
-            data-cursor="EXPLORE"
-            aria-current={active === id || undefined}
-            {...anchorLink(id)}
-          >
-            <span className={styles.wide}>{copy.menu[id]}</span>
-            <span className={styles.narrow}>{copy.menuShort[id] ?? copy.menu[id]}</span>
-          </a>
-        ))}
-      </nav>
-
-      <div ref={introRef} className={styles.intro}>
-        <h1 ref={titleRef} className={styles.title}>
-          <span className="sr-only">Miraki Gardens. </span>
-          {copy.title}
-        </h1>
-        <div className={styles.row}>
-          <p className={styles.lead}>
-            <span>{copy.lead}</span> {copy.hint}
-          </p>
-          <SeasonSlider
-            ref={sliderRef}
-            label={copy.season}
-            summer={copy.summer}
-            winter={copy.winter}
-            onChange={(season) => {
-              hasChosenSeason.current = true;
-              setNeedsWinterPoster(true);
-              engineRef.current?.setSeason(season);
-            }}
-          />
         </div>
       </div>
 
-      <div ref={placeRef} className={styles.place}>
-        {shown && (
-          <>
-            <div className={styles.card} aria-live="polite">
-              <a className={styles.back} data-cursor="EXPLORE" {...linkTo(null)}>
-                <ChevronLeft aria-hidden="true" />
-                <span className={styles.wide}>{copy.overview}</span>
-                <span className={styles.narrow}>{copy.back}</span>
-              </a>
-              {isRoom(shown.place) && (
-                <div className={styles.tabs} role="group" aria-label={copy.menu.rooms}>
-                  {roomIds.map((id) => (
-                    <a key={id} data-cursor="VIEW" aria-current={shown.place === id || undefined} {...linkTo(id)}>
-                      {copy.rooms[id]}
-                    </a>
-                  ))}
-                </div>
-              )}
-              <h2 className={styles.name}>{placeName}</h2>
-              {isRoom(shown.place) && <p className={styles.size}>{copy.size[shown.place]}</p>}
-              <p className={styles.text}>{placeText}</p>
-              {isRoom(shown.place) && (
-                <button type="button" className={styles.book} data-cursor="BOOK" onClick={openBooking}>
-                  {t.nav.bookNow}
-                </button>
-              )}
-              {shown.place === 'underground' && (
-                <a className={styles.more} data-cursor="VIEW" {...linkTo('president')}>
-                  {copy.seePresident}
-                </a>
-              )}
-            </div>
-            <div className={styles.pager}>
-              <button type="button" aria-label={copy.previous} onClick={() => engineRef.current?.turn(-1)}>
-                <ChevronLeft aria-hidden="true" />
-              </button>
-              <ol aria-hidden="true">
-                {shots[shown.place].map((shot, i) => (
-                  <li key={shot.file} data-active={i === shown.index || undefined} />
-                ))}
-              </ol>
-              <button type="button" aria-label={copy.next} onClick={() => engineRef.current?.turn(1)}>
-                <ChevronRight aria-hidden="true" />
-              </button>
-            </div>
-          </>
-        )}
+      <div ref={introRef} className={styles.intro}>
+        <h1 className={styles.title}>
+          <span className="sr-only">Miraki Gardens. </span>
+          {copy.title}
+        </h1>
+        <p className={styles.lead}>{copy.lead}</p>
       </div>
+
+      <div className={styles.controls}>
+        <p ref={hintRef} className={styles.hint} role="status" data-gone={isTouched || undefined}>
+          {mode === 'plain' ? copy.noScene : mode === 'loading' ? copy.loading : copy.hint}
+        </p>
+        <div className={styles.views}>
+          <div ref={dotsRef} className={styles.dots} role="group" aria-label={copy.viewpointsLabel}>
+            {copy.viewpoints.map((name, i) => (
+              <button
+                key={i}
+                type="button"
+                data-cursor="VIEW"
+                aria-label={name}
+                aria-current={i === viewpoint || undefined}
+                onClick={() => controlsRef.current?.goTo(i)}
+              />
+            ))}
+          </div>
+          <div className={styles.season} role="group" aria-label={copy.season}>
+            <button
+              type="button"
+              data-cursor="VIEW"
+              aria-pressed={!isWinter}
+              onClick={() => controlsRef.current?.setSeason(false)}
+            >
+              <Sun aria-hidden="true" />
+              {copy.summer}
+            </button>
+            <button
+              type="button"
+              data-cursor="VIEW"
+              aria-pressed={isWinter}
+              onClick={() => controlsRef.current?.setSeason(true)}
+            >
+              <Snowflake aria-hidden="true" />
+              {copy.winter}
+            </button>
+          </div>
+        </div>
+        <nav className={styles.chips} aria-label={copy.placesLabel}>
+          {placeIds.map((id) => (
+            <a
+              key={id}
+              ref={(element) => {
+                chipRefs.current[id] = element;
+              }}
+              data-cursor="EXPLORE"
+              {...linkTo(id)}
+            >
+              {copy.places[id].name}
+            </a>
+          ))}
+        </nav>
+      </div>
+
+      <PlacePanel
+        ref={panelRef}
+        place={lastPlace}
+        isOpen={place !== null}
+        linkTo={linkTo}
+        onClose={() => go(null)}
+        onPhoto={(index) => viewerRef.current?.open(index)}
+      />
+      <PhotoViewer ref={viewerRef} place={lastPlace} />
     </section>
   );
 }
